@@ -4,11 +4,11 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: joineazy
+      POSTGRES_DB: joineazy_r2
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata_r2:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d joineazy"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d joineazy_r2"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -17,9 +17,9 @@ services:
     build: ./backend
     environment:
       PORT: 5000
-      DATABASE_URL: postgres://postgres:postgres@db:5432/joineazy
+      DATABASE_URL: postgres://postgres:postgres@db:5432/joineazy_r2
       JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
-      ADMIN_SIGNUP_CODE: ${ADMIN_SIGNUP_CODE:-PROF-2026}
+      PROFESSOR_SIGNUP_CODE: ${PROFESSOR_SIGNUP_CODE:-PROF-2026}
       CORS_ORIGIN: http://localhost:3000
     depends_on:
       db:
@@ -35,4 +35,4 @@ services:
       - "3000:80"
 
 volumes:
-  pgdata:
+  pgdata_r2:

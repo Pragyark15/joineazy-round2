@@ -17,4 +17,6 @@ services:
       - key: PROFESSOR_SIGNUP_CODE
         value: PROF-2026
       - key: CORS_ORIGIN
-        sync: false # the Vercel / Netlify URL, e.g. https://your-app.vercel.app
+        # The Vercel frontend proxies /api (frontend/vercel.json), so browsers stay same-origin.
+        # Add origins here only if a frontend calls the API directly via VITE_API_URL.
+        value: https://joineazy-round2.vercel.app

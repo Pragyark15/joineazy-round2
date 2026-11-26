@@ -1,53 +1,75 @@
-import { lazy, Suspense } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { lazy, Suspense, useEffect } from 'react';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './context/AuthContext.jsx';
-import Layout from './components/Layout.jsx';
-import { Spinner } from './components/ui.jsx';
-import Login from './pages/Login.jsx';
-import Register from './pages/Register.jsx';
-import StudentAssignments from './pages/student/StudentAssignments.jsx';
-import StudentGroup from './pages/student/StudentGroup.jsx';
-import AdminAssignments from './pages/admin/AdminAssignments.jsx';
-import AssignmentForm from './pages/admin/AssignmentForm.jsx';
-import AssignmentDetail from './pages/admin/AssignmentDetail.jsx';
+import Layout from './components/layout/Layout.jsx';
+import { PageSkeleton, Spinner } from './components/ui/index.jsx';
+import Login from './pages/auth/Login.jsx';
+import Register from './pages/auth/Register.jsx';
+import StudentDashboard from './pages/student/Dashboard.jsx';
+import StudentCourse from './pages/student/Course.jsx';
+import StudentAssignment from './pages/student/Assignment.jsx';
+import ProfessorCourse from './pages/professor/Course.jsx';
+import ProfessorAssignment from './pages/professor/Assignment.jsx';
+import AssignmentForm from './pages/professor/AssignmentForm.jsx';
 
-// Recharts is heavy; only professors need it, so load the dashboard on demand.
-const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard.jsx'));
+// Recharts is heavy and only professors need it, so the dashboard loads on demand.
+const ProfessorDashboard = lazy(() => import('./pages/professor/Dashboard.jsx'));
 
-const home = (user) => (user.role === 'admin' ? '/admin' : '/student');
+const FullScreenLoader = () => (
+  <div className="flex min-h-screen items-center justify-center text-brand-600" role="status" aria-label="Loading">
+    <Spinner className="h-10 w-10" />
+  </div>
+);
 
-// Gate a route by auth state and (optionally) role.
+// Gate a route by authentication and role.
 function Protected({ role, children }) {
-  const { user, loading } = useAuth();
-  if (loading) return <Spinner />;
-  if (!user) return <Navigate to="/login" replace />;
-  if (role && user.role !== role) return <Navigate to={home(user)} replace />;
-  return <Layout>{children}</Layout>;
+  const { user, home, loading } = useAuth();
+  const location = useLocation();
+  if (loading) return <FullScreenLoader />;
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (user.role !== role) return <Navigate to={home} replace />;
+  return (
+    <Layout>
+      <Suspense fallback={<PageSkeleton />}>{children}</Suspense>
+    </Layout>
+  );
 }
 
+// Signed-in users are sent to their role's home (or the page they originally asked for).
 function PublicOnly({ children }) {
-  const { user, loading } = useAuth();
-  if (loading) return <Spinner />;
-  return user ? <Navigate to={home(user)} replace /> : children;
+  const { user, home, loading } = useAuth();
+  const from = useLocation().state?.from;
+  if (loading) return <FullScreenLoader />;
+  if (!user) return children;
+  return <Navigate to={from?.startsWith(home) ? from : home} replace />;
 }
 
 export default function App() {
-  const { user } = useAuth();
+  const { home } = useAuth();
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+
+  const student = (el) => <Protected role="student">{el}</Protected>;
+  const professor = (el) => <Protected role="professor">{el}</Protected>;
+
   return (
     <Routes>
       <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
       <Route path="/register" element={<PublicOnly><Register /></PublicOnly>} />
 
-      <Route path="/student" element={<Protected role="student"><StudentAssignments /></Protected>} />
-      <Route path="/student/group" element={<Protected role="student"><StudentGroup /></Protected>} />
+      <Route path="/student" element={student(<StudentDashboard />)} />
+      <Route path="/student/courses/:id" element={student(<StudentCourse />)} />
+      <Route path="/student/assignments/:id" element={student(<StudentAssignment />)} />
 
-      <Route path="/admin" element={<Protected role="admin"><Suspense fallback={<Spinner />}><AdminDashboard /></Suspense></Protected>} />
-      <Route path="/admin/assignments" element={<Protected role="admin"><AdminAssignments /></Protected>} />
-      <Route path="/admin/assignments/new" element={<Protected role="admin"><AssignmentForm /></Protected>} />
-      <Route path="/admin/assignments/:id" element={<Protected role="admin"><AssignmentDetail /></Protected>} />
-      <Route path="/admin/assignments/:id/edit" element={<Protected role="admin"><AssignmentForm /></Protected>} />
+      <Route path="/professor" element={professor(<ProfessorDashboard />)} />
+      <Route path="/professor/courses/:id" element={professor(<ProfessorCourse />)} />
+      <Route path="/professor/courses/:courseId/assignments/new" element={professor(<AssignmentForm />)} />
+      <Route path="/professor/assignments/:id" element={professor(<ProfessorAssignment />)} />
+      <Route path="/professor/assignments/:id/edit" element={professor(<AssignmentForm />)} />
 
-      <Route path="*" element={<Navigate to={user ? home(user) : '/login'} replace />} />
+      <Route path="*" element={<Navigate to={home} replace />} />
     </Routes>
   );
 }

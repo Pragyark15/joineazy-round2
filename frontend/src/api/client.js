@@ -1,3 +1,5 @@
+// Same-origin "/api" by default; set VITE_API_URL when the frontend is hosted separately (Vercel / Netlify).
+const BASE = `${(import.meta.env.VITE_API_URL || '').replace(/\/$/, '')}/api`;
 const TOKEN_KEY = 'joineazy_token';
 
 export const tokenStore = {
@@ -6,53 +8,70 @@ export const tokenStore = {
   clear: () => localStorage.removeItem(TOKEN_KEY),
 };
 
-// Thin fetch wrapper: attaches the JWT, parses JSON, throws Error(message) on non-2xx.
+let onUnauthorized = () => {};
+export const setUnauthorizedHandler = (fn) => (onUnauthorized = fn);
+
+// Thin fetch wrapper: attaches the JWT, parses JSON and throws a readable Error on failure.
 async function request(path, { method = 'GET', body } = {}) {
   const token = tokenStore.get();
-  const res = await fetch(`/api${path}`, {
-    method,
-    headers: {
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let res;
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      method,
+      headers: {
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new Error('Cannot reach the server. Check your connection and try again.');
+  }
+  const data = await res.json().catch(() => null);
   if (!res.ok) {
-    const err = new Error(data?.error || `Request failed (${res.status})`);
+    // An expired token anywhere in the app signs the user out.
+    if (res.status === 401 && token && !path.startsWith('/auth/login')) onUnauthorized();
+    const err = new Error(data?.error || `The server returned an error (${res.status})`);
     err.status = res.status;
+    err.fields = data?.fields;
     throw err;
   }
   return data;
 }
 
+const post = (path, body = {}) => request(path, { method: 'POST', body });
+const put = (path, body) => request(path, { method: 'PUT', body });
+const del = (path) => request(path, { method: 'DELETE' });
+
 export const api = {
-  // auth
-  register: (b) => request('/auth/register', { method: 'POST', body: b }),
-  login: (b) => request('/auth/login', { method: 'POST', body: b }),
+  register: (b) => post('/auth/register', b),
+  login: (b) => post('/auth/login', b),
   me: () => request('/auth/me'),
-  // groups
-  myGroup: () => request('/groups/me'),
-  allGroups: () => request('/groups'),
-  createGroup: (b) => request('/groups', { method: 'POST', body: b }),
-  addMember: (gid, identifier) => request(`/groups/${gid}/members`, { method: 'POST', body: { identifier } }),
-  removeMember: (gid, uid) => request(`/groups/${gid}/members/${uid}`, { method: 'DELETE' }),
-  joinWithCode: (code) => request('/groups/join', { method: 'POST', body: { code } }),
-  newJoinCode: (gid) => request(`/groups/${gid}/join-code`, { method: 'POST' }),
-  availableGroups: () => request('/groups/available'),
-  requestJoin: (gid) => request(`/groups/${gid}/requests`, { method: 'POST' }),
-  cancelRequest: (gid) => request(`/groups/${gid}/requests`, { method: 'DELETE' }),
-  approveRequest: (gid, uid) => request(`/groups/${gid}/requests/${uid}/approve`, { method: 'POST' }),
-  rejectRequest: (gid, uid) => request(`/groups/${gid}/requests/${uid}`, { method: 'DELETE' }),
-  deleteGroup: (gid) => request(`/groups/${gid}`, { method: 'DELETE' }),
-  // assignments
-  assignments: () => request('/assignments'),
-  assignment: (id) => request(`/assignments/${id}`),
-  createAssignment: (b) => request('/assignments', { method: 'POST', body: b }),
-  updateAssignment: (id, b) => request(`/assignments/${id}`, { method: 'PUT', body: b }),
-  deleteAssignment: (id) => request(`/assignments/${id}`, { method: 'DELETE' }),
-  confirm: (id) => request(`/assignments/${id}/confirm`, { method: 'POST', body: { confirmed: true } }),
-  // analytics
-  analytics: () => request('/analytics'),
+
+  courses: () => request('/courses'),
+  course: (id) => request(`/courses/${id}`),
+  createCourse: (b) => post('/courses', b),
+  updateCourse: (id, b) => put(`/courses/${id}`, b),
+  enroll: (code) => post('/courses/enroll', { code }),
+  addStudent: (courseId, email) => post(`/courses/${courseId}/students`, { email }),
+
+  group: (courseId) => request(`/courses/${courseId}/group`),
+  createGroup: (courseId, b) => post(`/courses/${courseId}/groups`, b),
+  joinGroup: (code) => post('/groups/join', { code }),
+  addMember: (gid, identifier) => post(`/groups/${gid}/members`, { identifier }),
+  removeMember: (gid, sid) => del(`/groups/${gid}/members/${sid}`),
+  makeLeader: (gid, studentId) => put(`/groups/${gid}/leader`, { studentId }),
+  newJoinCode: (gid) => post(`/groups/${gid}/join-code`),
+  deleteGroup: (gid) => del(`/groups/${gid}`),
+  requestJoin: (gid) => post(`/groups/${gid}/requests`),
+  cancelRequest: (gid) => del(`/groups/${gid}/requests`),
+  approveRequest: (gid, sid) => post(`/groups/${gid}/requests/${sid}/approve`),
+  rejectRequest: (gid, sid) => del(`/groups/${gid}/requests/${sid}`),
+
+  assignment: (id, params) => request(`/assignments/${id}${params ? `?${new URLSearchParams(params)}` : ''}`),
+  createAssignment: (b) => post('/assignments', b),
+  updateAssignment: (id, b) => put(`/assignments/${id}`, b),
+  deleteAssignment: (id) => del(`/assignments/${id}`),
+  submit: (id, note) => post(`/assignments/${id}/submit`, { note }),
+  acknowledge: (id) => post(`/assignments/${id}/acknowledge`, { confirmed: true }),
 };

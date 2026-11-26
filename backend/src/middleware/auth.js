@@ -11,11 +11,11 @@ function authenticate(req, _res, next) {
     req.user = { id: payload.id, role: payload.role };
     next();
   } catch {
-    next(new HttpError(401, 'Invalid or expired token'));
+    next(new HttpError(401, 'Your session has expired. Please sign in again.'));
   }
 }
 
 const requireRole = (role) => (req, _res, next) =>
-  req.user && req.user.role === role ? next() : next(new HttpError(403, `${role} access only`));
+  req.user && req.user.role === role ? next() : next(new HttpError(403, `Only ${role}s can do this`));
 
 module.exports = { authenticate, requireRole };

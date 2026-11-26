@@ -2,6 +2,9 @@
 
 A role-based web app where **students** work through their courses, submit individual or group assignments and acknowledge them, and **professors** manage courses and assignments and monitor progress live.
 
+**Live demo:** https://joineazy-round2-gray.vercel.app (frontend on Vercel) · API: https://joineazy-round2-api.onrender.com (Render, free tier: the first request can take ~50s to wake it up)
+Demo logins, password `password123`: professor `professor@joineazy.com` · group leader `aarav@student.com` · group member `diya@student.com` · student with no group `isha@student.com`
+
 | Layer | Tech |
 |---|---|
 | Frontend | React 18, Vite, Tailwind CSS, React Router, Recharts |
@@ -130,7 +133,7 @@ They cover validation and roles, course privacy, group leader rules, the individ
 
 **1. API (Render or any Docker host).** Create a Postgres database, then a web service from this repo's `Dockerfile` (or use `render.yaml`). Set `DATABASE_URL`, `JWT_SECRET`, `PROFESSOR_SIGNUP_CODE`, `CORS_ORIGIN` and optionally `DB_SCHEMA`. The container seeds demo data only if the database is empty.
 
-**2. Frontend.**
+**2. Frontend.** The live frontend proxies `/api` to the Render API (`rewrites` in `frontend/vercel.json`, redirects in `netlify.toml`), so the browser stays same-origin. To use your own API, change that URL, or remove the rewrite and set `VITE_API_URL`.
 - *Vercel:* import the repo, set **Root Directory** to `frontend`, add `VITE_API_URL=https://<your-api-host>`, deploy. `frontend/vercel.json` handles client-side routes.
 - *Netlify:* import the repo (`netlify.toml` is picked up automatically), add `VITE_API_URL`, deploy.
 

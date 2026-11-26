@@ -1,266 +1,323 @@
-# Joineazy – Student, Group & Assignment Management System
+# Joineazy – Courses, Group Assignments & Acknowledgments (Round 2)
 
-A role-based full-stack web app where **students form groups and confirm assignment submissions**, and **professors create assignments and track each group's progress** on one dashboard.
-
-**Live demo:** https://joineazy-task1-rbrm.onrender.com (free tier, so the first load can take ~50s while it wakes up)
-Demo logins (password `password123`): professor `professor@joineazy.com` · student `aarav@student.com` · student without a group `isha@student.com`
+A role-based web app where **students** work through their courses, submit individual or group assignments and acknowledge them, and **professors** manage courses and assignments and monitor progress live.
 
 | Layer | Tech |
 |---|---|
 | Frontend | React 18, Vite, Tailwind CSS, React Router, Recharts |
-| Backend | Node.js, Express, `pg`, JWT, bcrypt, zod, helmet |
+| Backend | Node.js, Express, `pg`, JWT, bcrypt, zod, helmet, express-rate-limit |
 | Database | PostgreSQL 16 |
-| Infra | Docker, docker-compose, nginx |
+| Deployment | Vercel / Netlify (frontend), any Docker host such as Render (API) |
 
-> **Live demo:** _add platform link here_ · **Demo video:** _add video link here_
+**Demo logins** after seeding (password `password123`):
+
+| Role | Email | Good for showing |
+|---|---|---|
+| Professor | `professor@joineazy.com` | Dashboard, CRUD, submission filters |
+| Student, leader of Team Alpha (CS301) | `aarav@student.com` | Group management; member view in CS305 |
+| Student, leader of Pixel Pushers (CS305) | `diya@student.com` | Acknowledging *REST API Project* for the group |
+| Student with no group | `isha@student.com` | Joining a group |
+
+Professor signup code for new accounts: `PROF-2026` (configurable).
 
 ---
 
-## 1. Overview of implementation
+## 1. Screenshots – the UI flow
+
+### Authentication
+| Login | Registration with inline validation |
+|---|---|
+| ![Login](docs/screenshots/01-login.png) | ![Registration](docs/screenshots/02-register-validation.png) |
 
 ### Student
-- Register / log in (JWT).
-- Create a group and add members by **email or student ID**; the owner can add/remove members, members can leave, the owner can delete the group.
-- **Join an existing group** two ways: (a) enter the group's **join code** (owner shares it; joins instantly), or (b) **request to join** from the list of groups; the **group owner approves or rejects** under My Group → Join requests.
-- View every assignment visible to them (assigned to all, or specifically to their group) and open its **OneDrive link**.
-- **Two-step submission confirmation:** "Mark as submitted" → "Yes, I have submitted" → "Confirm submission". The server also requires an explicit `confirmed: true` flag, so the step cannot be bypassed by a stray request.
-- **Progress bar** and completion badges for the group; each card shows who confirmed and when.
+| Dashboard: enrolled courses | Course: assignments |
+|---|---|
+| ![Student dashboard](docs/screenshots/03-student-dashboard.png) | ![Course page](docs/screenshots/04-student-course.png) |
 
-### Professor (admin)
-- Create, edit, view, delete assignments (title, description, due date, OneDrive link).
-- Assign to **all students** or **specific groups**.
-- Per-assignment **group-wise** and **student-wise** confirmation tables (late submissions flagged).
-- **Analytics dashboard**: totals, overall completion rate, stacked bar chart per assignment, pie chart, group performance ranking.
+| Group assignment (leader's view) | Two-step acknowledgment |
+|---|---|
+| ![Assignment page](docs/screenshots/05-member-waiting.png) | ![Confirm](docs/screenshots/06-two-step-confirm.png) |
 
-### Key behaviours / rules
-- A student belongs to **at most one group** (DB `UNIQUE(user_id)` on `group_members`).
-- One confirmation per **(assignment, group)** — any member can confirm for the whole group (DB `UNIQUE(assignment_id, group_id)`); the confirming student is recorded.
-- Professor accounts require a **signup code** (`ADMIN_SIGNUP_CODE`), so students can't self-promote.
-- Authorization is enforced server-side on every route (role checks + ownership checks); the UI guards are only for UX.
+| Acknowledged, credited to all members | Group management |
+|---|---|
+| ![Acknowledged](docs/screenshots/07-acknowledged.png) | ![Group](docs/screenshots/08-group-leader.png) |
+
+### Professor
+| Dashboard: courses and analytics | Course management |
+|---|---|
+| ![Professor dashboard](docs/screenshots/09-professor-dashboard.png) | ![Professor course](docs/screenshots/10-professor-course.png) |
+
+| Submissions with status filters | Assignment form |
+|---|---|
+| ![Submissions](docs/screenshots/11-professor-submissions.png) | ![Form](docs/screenshots/12-assignment-form.png) |
+
+### Mobile
+<p>
+  <img src="docs/screenshots/13-mobile-dashboard.png" width="260" alt="Mobile dashboard" />
+  <img src="docs/screenshots/14-mobile-assignment.png" width="260" alt="Mobile assignment page" />
+</p>
 
 ---
 
-## 2. Setup & run
+## 2. UI/UX design choices and why
 
-### Option A – Docker (everything)
+| Choice | Reason |
+|---|---|
+| **Course-first navigation** (dashboard → course → assignment) | Matches how students think about their work; every level has one obvious next click and a back link. |
+| **One status language everywhere**: Not submitted → Awaiting acknowledgment → Acknowledged | The same colour, icon and wording on student and professor screens, so nobody has to translate. |
+| **Colour is never the only signal** | Every badge has an icon and text; progress bars have labels and ARIA values. |
+| **Three-step stepper** on the assignment page | Shows where you are, what happened, who did it, and what is next. |
+| **Plain-language prompts** | Each card says exactly what to do ("Waiting for your group leader to acknowledge"). |
+| **Two-step confirmation** before acknowledging | The action is irreversible and, for groups, affects other people. The dialog states how many members it covers. |
+| **Feedback for every action** | Button spinners, toasts, self-drawing checkmark, animated progress bars, skeleton loaders, empty states, retry on errors. |
+| **Forms**: inline errors on blur and submit, server errors shown on the matching field, password strength and show/hide | Users fix problems where they occur. |
+| **Responsive grid** (1 → 2 → 3 columns), bottom-sheet dialogs and stacked tables on phones | Checked at 375px with no horizontal scrolling. |
+| **Accessibility** | Labelled inputs, focus rings, skip link, Escape closes dialogs, `prefers-reduced-motion` disables animation. |
+| **Live updates** | A member waiting on a group assignment sees the leader's acknowledgment within about 10 seconds; pages also refresh when the tab regains focus. |
+
+---
+
+## 3. Setup
+
+### Option A – Docker
 ```bash
 docker compose up --build
+docker compose exec backend node src/seed.js   # demo data
 ```
-- App: http://localhost:3000 (nginx serves the SPA and proxies `/api` to the backend)
-- API: http://localhost:5000/api/health
-- Seed demo data (optional):
-  ```bash
-  docker compose exec backend node src/seed.js
-  ```
+App: http://localhost:3000 · API health: http://localhost:5000/api/health
 
 ### Option B – Local development
 Prerequisites: Node 20+, PostgreSQL 14+.
 
 ```bash
-# 1. database
-createdb joineazy            # or: psql -U postgres -c "CREATE DATABASE joineazy"
+# database
+psql -U postgres -c "CREATE DATABASE joineazy_r2"
 
-# 2. backend
+# backend (terminal 1)
 cd backend
-cp .env.example .env         # adjust DATABASE_URL if needed
+cp .env.example .env      # adjust DATABASE_URL if needed
 npm install
-npm run seed                 # optional demo data (schema is auto-created on startup)
-npm run dev                  # http://localhost:5000
+npm run seed              # demo data (the schema is also created on startup)
+npm run dev               # http://localhost:5000
 
-# 3. frontend (new terminal)
+# frontend (terminal 2)
 cd frontend
 npm install
-npm run dev                  # http://localhost:5173 (proxies /api -> :5000)
+npm run dev               # http://localhost:5173, proxies /api to :5000
 ```
-
-### Demo credentials (after seeding) — password `password123`
-| Role | Email |
-|---|---|
-| Professor | professor@joineazy.com |
-| Student (Team Alpha owner) | aarav@student.com |
-| Student (Team Beta owner) | sana@student.com |
-| Student (no group yet) | isha@student.com |
-
-Professor signup code for new accounts: `PROF-2026` (configurable).
 
 ### Tests
 ```bash
-cd backend && npm test       # end-to-end API test, needs the Postgres from DATABASE_URL
+cd backend && npm test    # API tests against the Postgres in DATABASE_URL
 ```
+They cover validation and roles, course privacy, group leader rules, the individual and group submission flows, simultaneous acknowledgment, membership changes and the professor filters.
 
-### Environment variables (`backend/.env`)
-| Var | Purpose | Default |
+### Environment variables
+| Variable | Where | Purpose |
 |---|---|---|
-| `PORT` | API port | 5000 |
-| `DATABASE_URL` | Postgres connection string | `postgres://postgres:postgres@localhost:5432/joineazy` |
-| `JWT_SECRET` | Token signing secret — **change in production** | `dev-secret` |
-| `JWT_EXPIRES_IN` | Token lifetime | 7d |
-| `ADMIN_SIGNUP_CODE` | Code required to register as professor | `PROF-2026` |
-| `CORS_ORIGIN` | Comma-separated allowed origins | `http://localhost:5173` |
+| `DATABASE_URL` | backend | Postgres connection string |
+| `DB_SCHEMA` | backend | Optional schema name, to share one database between apps |
+| `JWT_SECRET` | backend | Token signing key (**required** in production) |
+| `JWT_EXPIRES_IN` | backend | Token lifetime (default `7d`) |
+| `PROFESSOR_SIGNUP_CODE` | backend | Code needed to register as a professor |
+| `CORS_ORIGIN` | backend | Comma-separated frontend origins |
+| `AUTH_RATE_LIMIT` | backend | Login/register attempts per IP per 15 min (default 100) |
+| `VITE_API_URL` | frontend (build time) | Backend URL when hosted separately; empty for same-origin |
 
 ---
 
-## 3. API reference
+## 4. Deployment
 
-All routes are prefixed with `/api`. Protected routes need `Authorization: Bearer <token>`. Errors are `{ "error": "message" }`.
+**1. API (Render or any Docker host).** Create a Postgres database, then a web service from this repo's `Dockerfile` (or use `render.yaml`). Set `DATABASE_URL`, `JWT_SECRET`, `PROFESSOR_SIGNUP_CODE`, `CORS_ORIGIN` and optionally `DB_SCHEMA`. The container seeds demo data only if the database is empty.
 
-### Auth
-| Method | Path | Access | Description |
-|---|---|---|---|
-| POST | `/auth/register` | public | `{name, email, password, role?, adminCode?}` → `{token, user}` |
-| POST | `/auth/login` | public | `{email, password}` → `{token, user}` |
-| GET | `/auth/me` | any | Current user |
+**2. Frontend.**
+- *Vercel:* import the repo, set **Root Directory** to `frontend`, add `VITE_API_URL=https://<your-api-host>`, deploy. `frontend/vercel.json` handles client-side routes.
+- *Netlify:* import the repo (`netlify.toml` is picked up automatically), add `VITE_API_URL`, deploy.
 
-### Groups
-| Method | Path | Access | Description |
-|---|---|---|---|
-| GET | `/groups` | admin | All groups with members |
-| GET | `/groups/me` | student | The student's group (or `null`); owners also get `requests` and `joinCode` |
-| POST | `/groups` | student | `{name, members?: [emailOrId]}` – creator becomes owner |
-| POST | `/groups/:id/members` | owner | `{identifier}` – add by email or ID |
-| POST | `/groups/join` | student (no group) | `{code}` – join instantly with a join code |
-| POST | `/groups/:id/join-code` | owner | Regenerate the group's join code |
-| GET | `/groups/available` | student | All groups + whether I've requested to join |
-| POST / DELETE | `/groups/:id/requests` | student | Request to join / cancel my request |
-| POST | `/groups/:id/requests/:userId/approve` | owner | Approve a join request |
-| DELETE | `/groups/:id/requests/:userId` | owner | Reject a join request |
-| DELETE | `/groups/:id/members/:userId` | owner / self | Remove a member / leave |
-| DELETE | `/groups/:id` | owner | Delete group |
-
-### Assignments
-| Method | Path | Access | Description |
-|---|---|---|---|
-| GET | `/assignments` | any | Admin: all + completion counts. Student: visible assignments + group status + `progress` |
-| GET | `/assignments/:id` | admin | Detail with group-wise and student-wise confirmations |
-| POST | `/assignments` | admin | `{title, description, dueDate, onedriveLink, assignToAll, groupIds}` |
-| PUT | `/assignments/:id` | admin | Update (same body) |
-| DELETE | `/assignments/:id` | admin | Delete |
-| POST | `/assignments/:id/confirm` | student | `{confirmed: true}` – confirm for the student's group (409 if already done) |
-
-### Analytics
-| Method | Path | Access | Description |
-|---|---|---|---|
-| GET | `/analytics` | admin | `summary`, per-assignment and per-group completion |
-
-Status codes: `400` validation, `401` unauthenticated, `403` wrong role / not owner, `404` missing, `409` conflict (duplicate email/group/confirmation).
+**3.** Set the API's `CORS_ORIGIN` to the frontend URL and redeploy it.
 
 ---
 
-## 4. Database schema (ER diagram)
+## 5. Database design
+
+The brief describes "collections"; in PostgreSQL these are tables, and lists such as *enrolled courses* or *submission status per student* are modelled as relations instead of arrays, so they stay consistent and queryable.
 
 ```mermaid
 erDiagram
-    USERS ||--o{ GROUPS : "owns"
-    USERS ||--o| GROUP_MEMBERS : "is member (max 1 group)"
-    GROUPS ||--|{ GROUP_MEMBERS : "has"
-    GROUPS ||--o{ GROUP_REQUESTS : "receives"
-    USERS ||--o{ GROUP_REQUESTS : "sends"
-    USERS ||--o{ ASSIGNMENTS : "creates (admin)"
-    ASSIGNMENTS ||--o{ ASSIGNMENT_GROUPS : "targets (if not assign_to_all)"
+    USERS ||--o| STUDENTS : "profile"
+    USERS ||--o| PROFESSORS : "profile"
+    PROFESSORS ||--o{ COURSES : teaches
+    COURSES ||--o{ ENROLLMENTS : has
+    STUDENTS ||--o{ ENROLLMENTS : "enrolled in"
+    COURSES ||--o{ ASSIGNMENTS : contains
+    COURSES ||--o{ GROUPS : contains
+    STUDENTS ||--o{ GROUPS : leads
+    GROUPS ||--|{ GROUP_MEMBERS : has
+    ENROLLMENTS ||--o| GROUP_MEMBERS : "at most one group per course"
+    GROUPS ||--o{ GROUP_REQUESTS : receives
+    ASSIGNMENTS ||--o{ ASSIGNMENT_GROUPS : "may target"
     GROUPS ||--o{ ASSIGNMENT_GROUPS : "targeted by"
-    ASSIGNMENTS ||--o{ SUBMISSIONS : "receives"
-    GROUPS ||--o{ SUBMISSIONS : "confirms"
-    USERS ||--o{ SUBMISSIONS : "confirmed_by"
+    ASSIGNMENTS ||--o{ SUBMISSIONS : receives
+    SUBMISSIONS ||--o{ ACKNOWLEDGMENTS : credits
+    STUDENTS ||--o{ ACKNOWLEDGMENTS : earns
 
-    USERS {
-        int id PK
-        varchar name
-        varchar email UK
-        text password_hash
-        varchar role "student | admin"
-        timestamptz created_at
-    }
-    GROUPS {
-        int id PK
-        varchar name UK
-        int owner_id FK
-        varchar join_code UK
-        timestamptz created_at
-    }
-    GROUP_REQUESTS {
-        int group_id PK,FK
-        int user_id PK,FK
-        timestamptz created_at
-    }
-    GROUP_MEMBERS {
-        int group_id PK,FK
-        int user_id PK,FK "UNIQUE"
-        timestamptz joined_at
-    }
-    ASSIGNMENTS {
-        int id PK
-        varchar title
-        text description
-        timestamptz due_date
-        text onedrive_link
-        bool assign_to_all
-        int created_by FK
-        timestamptz created_at
-    }
-    ASSIGNMENT_GROUPS {
-        int assignment_id PK,FK
-        int group_id PK,FK
-    }
-    SUBMISSIONS {
-        int id PK
-        int assignment_id FK
-        int group_id FK
-        int confirmed_by FK
-        timestamptz confirmed_at
-    }
+    USERS { int id PK
+            varchar email UK
+            text password_hash
+            varchar role "student or professor" }
+    STUDENTS { int user_id PK
+               varchar roll_number UK }
+    PROFESSORS { int user_id PK
+                 varchar department }
+    COURSES { int id PK
+              varchar code
+              varchar title
+              int professor_id FK
+              varchar join_code UK }
+    ENROLLMENTS { int course_id PK
+                  int student_id PK }
+    GROUPS { int id PK
+             int course_id FK
+             varchar name
+             int leader_id FK
+             varchar join_code UK }
+    GROUP_MEMBERS { int group_id PK
+                    int course_id FK
+                    int student_id PK }
+    GROUP_REQUESTS { int group_id PK
+                     int student_id PK }
+    ASSIGNMENTS { int id PK
+                  int course_id FK
+                  timestamptz deadline
+                  text onedrive_link
+                  varchar submission_type "individual or group"
+                  bool assign_to_all }
+    ASSIGNMENT_GROUPS { int assignment_id PK
+                        int group_id PK }
+    SUBMISSIONS { int id PK
+                  int assignment_id FK
+                  int student_id FK "individual"
+                  int group_id FK "group"
+                  timestamptz submitted_at
+                  timestamptz acknowledged_at }
+    ACKNOWLEDGMENTS { int assignment_id PK
+                      int student_id PK
+                      int submission_id FK
+                      timestamptz acknowledged_at }
 ```
 
-Schema lives in [`backend/src/schema.sql`](backend/src/schema.sql) and is applied idempotently on every API start.
+**`student_assignment_status` (view)** gives one row per student per visible assignment, with `pending`, `submitted` or `acknowledged`, lateness, and who acted. Both the student and professor APIs read it, so their numbers cannot disagree.
 
-Constraints that carry business rules:
-- `group_members.user_id UNIQUE` → one group per student.
-- `submissions UNIQUE (assignment_id, group_id)` → one confirmation per group per assignment (also makes concurrent double-clicks safe via `ON CONFLICT DO NOTHING`).
-- `ON DELETE CASCADE` everywhere a child is meaningless without its parent.
+**Rules enforced by the database**
+- One group per student per course: `UNIQUE (course_id, student_id)` on `group_members`.
+- Group members must be enrolled in the group's course: composite foreign keys.
+- A submission belongs to exactly one student *or* one group: `CHECK (num_nonnulls(...) = 1)` plus partial unique indexes.
+- A student is credited once per assignment: primary key on `acknowledgments`.
 
 ---
 
-## 5. Architecture
+## 6. Submission logic
 
 ```
-┌────────────┐  HTTPS   ┌──────────────────────────┐   /api    ┌──────────────────────────┐    SQL    ┌────────────┐
-│  Browser   │ ───────▶ │ nginx (frontend container)│ ───────▶ │ Express API (backend)    │ ────────▶ │ PostgreSQL │
-│ React SPA  │ ◀─────── │  static SPA + /api proxy  │          │ routes → middleware → db │           │            │
-└────────────┘          └──────────────────────────┘          └──────────────────────────┘           └────────────┘
+pending ──(submit)──▶ submitted ──(acknowledge: two-step)──▶ acknowledged
 ```
 
-**Request flow:** React page → `api/client.js` (adds JWT) → `/api/...` → `helmet/cors/json` → `authenticate` (verify JWT) → `requireRole` → `validate` (zod) → route handler (parameterised SQL via `pg`) → JSON → `errorHandler` maps errors to status codes.
+| | Individual | Group |
+|---|---|---|
+| Who can submit | The student | Any member |
+| Who can acknowledge | The student | **Only the group leader** (403 for others) |
+| Who is credited | The student | Every member at that moment |
+
+**When membership changes**
+- A member who **leaves** after acknowledgment keeps the credit.
+- A member who **joins** after acknowledgment shows as pending with an explanation; the leader can *Include new members*.
+- A group with acknowledged work **cannot be deleted**, to protect history.
+- The leader can **transfer leadership**, and must do so before leaving.
+- The submission type of an assignment is **locked** once submissions exist.
+
+Submit and acknowledge run in transactions with row locks, so two simultaneous clicks cannot double-credit. Late acknowledgments are accepted and flagged.
+
+---
+
+## 7. API reference
+
+Base path `/api`. All routes except register, login and health need `Authorization: Bearer <token>`. Errors: `{ "error": "message", "fields": { "email": "…" } }`.
+
+| Method & path | Role | Description |
+|---|---|---|
+| `POST /auth/register` | public | `{name,email,password,role,rollNumber?,department?,professorCode?}` → `{token,user,redirectTo}` |
+| `POST /auth/login` | public | → `{token,user,redirectTo}` |
+| `GET /auth/me` | any | Current session |
+| `GET /courses` | any | Enrolled courses with progress / taught courses with analytics |
+| `POST /courses`, `PUT /courses/:id` | professor | Create / edit course |
+| `GET /courses/:id` | any | Assignments with my status / assignments, students and groups with stats |
+| `POST /courses/enroll` | student | `{code}` |
+| `POST /courses/:id/students` | professor | Enrol a student by `{email}` |
+| `GET /courses/:id/group` | student | My group (join code and requests for the leader) or joinable groups |
+| `POST /courses/:id/groups` | student | `{name, members?}`; creator becomes leader |
+| `POST /groups/join` | student | `{code}` |
+| `POST /groups/:id/members` | leader | `{identifier}` (email or roll number) |
+| `DELETE /groups/:id/members/:studentId` | leader / self | Remove or leave |
+| `PUT /groups/:id/leader` | leader | `{studentId}` |
+| `POST /groups/:id/join-code` | leader | New join code |
+| `DELETE /groups/:id` | leader | Delete (blocked after acknowledgments) |
+| `POST`, `DELETE /groups/:id/requests` | student | Request to join / cancel |
+| `POST /groups/:id/requests/:studentId/approve` | leader | Approve |
+| `DELETE /groups/:id/requests/:studentId` | leader | Reject |
+| `POST /assignments` | professor | `{courseId,title,description,deadline,onedriveLink,submissionType,assignToAll,groupIds}` |
+| `PUT`, `DELETE /assignments/:id` | professor | Edit / delete |
+| `GET /assignments/:id?status=&q=` | any | Student: my status and group. Professor: submissions filtered by `all/pending/submitted/acknowledged/late` and search |
+| `POST /assignments/:id/submit` | student | `{note?}` |
+| `POST /assignments/:id/acknowledge` | student / leader | `{confirmed: true}` |
+
+---
+
+## 8. Architecture
 
 ```
-backend/src
-├── app.js, index.js, config.js, db.js, schema.sql, seed.js
-├── middleware/   auth (JWT + roles) · validate (zod) · errorHandler
-├── routes/       auth · groups · assignments · analytics
-└── utils/        HttpError · asyncHandler
+React SPA (Vercel/Netlify) ──HTTPS, JWT──▶ Express API (Docker) ──SQL──▶ PostgreSQL
+                                           middleware → routes → services → db
+```
+
+### Component structure
+```mermaid
+graph TD
+  App --> AuthShell --> Login & Register
+  App --> Layout
+  Layout --> SD[student/Dashboard] --> CourseCard
+  Layout --> SC[student/Course] --> AssignmentList & GroupPanel
+  Layout --> SA[student/Assignment] --> StatusStepper & SubmissionPanel
+  Layout --> PD[professor/Dashboard] --> CourseCard & CourseFormModal
+  Layout --> PC[professor/Course]
+  Layout --> PA[professor/Assignment]
+  Layout --> PF[professor/AssignmentForm]
+```
+
+```
 frontend/src
-├── api/          fetch wrapper + endpoint functions
-├── context/      AuthContext (session restore, login/logout)
-├── components/   Layout, ui primitives (ProgressBar, Badge, Modal…)
-└── pages/        Login, Register · student/* · admin/*
+├── api/          fetch client (JWT, errors, session expiry)
+├── context/      Auth, Toast
+├── hooks/        useResource (load / reload / stale-safe), useForm (validation)
+├── lib/          formatting, validation rules
+├── components/   ui/ (design system) · layout/ · course/ · assignment/ · group/
+└── pages/        auth/ · student/ · professor/
+backend/src
+├── routes/       auth · courses · groups · assignments
+├── services/     submissions (state machine) · groups · access (ownership) · format
+├── middleware/   authentication & roles · validation · errors
+└── schema.sql, db.js, seed.js, app.js, index.js
 ```
 
----
+### Key decisions
+- **Server decides authorization and redirects.** Role and ownership checks are on the API; the UI guards are for usability. Other professors' courses return 404.
+- **A view for status** instead of stored per-student rows that need syncing whenever people enrol or change groups. Only the irreversible fact (the acknowledgment) is stored per student.
+- **Plain SQL** with parameterised queries: the reporting queries stay readable and explainable.
+- **Small hooks instead of a data library**: the app's needs (load, reload, forms) fit in two hooks.
+- **Lazy-loaded charts** so students do not download Recharts.
 
-## 6. Key design & deployment decisions
-
-- **Group-level confirmation, student recorded.** The brief says students confirm "once they've uploaded"; since work is submitted per group, one confirmation per group is the source of truth and `confirmed_by` provides student-wise accountability. The student-wise professor view shows each member's group status and who confirmed.
-- **Two-step verification on both sides.** UI shows a two-step modal; API rejects requests without `confirmed: true`.
-- **JWT in `Authorization` header** (stateless, simple to scale horizontally). Stored in `localStorage` for simplicity; an httpOnly cookie + CSRF protection would be the next hardening step.
-- **Professor signup code** instead of open admin registration — a lightweight guard against privilege escalation without building an invitation system.
-- **Plain SQL with `pg`** rather than an ORM: the analytics queries (targets ⨝ submissions) are clearer in SQL and easy to explain/optimise. All queries are parameterised.
-- **Idempotent migration at startup** keeps setup to one command; for a larger team I'd move to versioned migrations (e.g. node-pg-migrate).
-- **Single origin in production**: nginx serves the SPA and proxies `/api`, so no CORS issues and the backend isn't exposed to the browser directly.
-- **Docker**: multi-stage frontend build (node → nginx), slim production-only backend image, Postgres healthcheck so the API starts only when the DB is ready (plus connection retry in code).
-- **Late submissions** are allowed but flagged to the professor rather than blocked.
-- **Lazy-loaded dashboard** keeps the charting library out of the student bundle.
-
-### Known limitations / next steps
-- No email invitations (members are added directly by email/ID, as the brief allows).
-- No pagination (fine for class-sized data).
-- No rate limiting on auth endpoints; add `express-rate-limit` before real deployment.
-- **Deployment (Render):** production uses the root `Dockerfile`, a single container where a multi-stage build compiles the React app and Express serves it next to `/api`. Frontend and API share one origin, so no CORS or proxy config is needed. `render.yaml` is a Render Blueprint that provisions this web service plus a managed PostgreSQL database, wires `DATABASE_URL`, and generates `JWT_SECRET`. On boot the container runs `seed.js --if-empty`, so a fresh database gets demo data and restarts never wipe real data. Free-tier instances sleep when idle, so the first request can take ~50s.
-- Local multi-container setup (`docker-compose.yml`: nginx SPA + API + Postgres) is unchanged and still the recommended way to run the stack locally.
+### Assumptions and limitations
+- "Submitting" means uploading to the OneDrive folder and marking it here; the app stores no files.
+- Live updates use polling, not WebSockets.
+- Tokens are kept in `localStorage`; an httpOnly cookie with CSRF protection would be the next hardening step.
+- No pagination, password reset or email verification yet.
+- Schema changes are applied idempotently at startup; a larger project would use versioned migrations.

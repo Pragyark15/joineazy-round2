@@ -3,11 +3,31 @@ const path = require('path');
 const { Pool } = require('pg');
 const config = require('./config');
 
-const pool = new Pool({ connectionString: config.databaseUrl });
+const pool = new Pool({
+  connectionString: config.databaseUrl,
+  ...(config.dbSchema ? { options: `-c search_path=${config.dbSchema}` } : {}),
+});
 
 const query = (text, params) => pool.query(text, params);
 
+// Runs fn inside a transaction; rolls back if it throws.
+async function transaction(fn) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 async function migrate() {
+  if (config.dbSchema) await pool.query(`CREATE SCHEMA IF NOT EXISTS ${config.dbSchema}`);
   const sql = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
   await pool.query(sql);
 }
@@ -26,4 +46,4 @@ async function waitForDb(retries = 20, delayMs = 1500) {
   }
 }
 
-module.exports = { pool, query, migrate, waitForDb };
+module.exports = { pool, query, transaction, migrate, waitForDb };
